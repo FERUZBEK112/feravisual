@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#09080d">
+  <meta name="description" content="FeraVisual — qo‘l harakatlari bilan neon 3D shakllarni boshqaring. By fera. Video faqat qurilmangizda qayta ishlanadi.">
+  <meta property="og:title" content="FeraVisual — by fera">
+  <meta property="og:description" content="Qo‘lingiz bilan 3D shakllarni boshqaring. Telefon va kompyuter uchun.">
+  <meta property="og:type" content="website">
+  <title>FeraVisual — by fera</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}</script>
+</head>
+<body>
+  <video id="video" playsinline muted aria-hidden="true"></video>
+  <canvas id="gl" aria-label="Interactive 3D shapes"></canvas>
+  <canvas id="hands" aria-hidden="true"></canvas>
+  <header id="top" class="panel">
+    <span class="dot" id="dot" aria-hidden="true"></span>
+    <span class="title">FeraVisual</span>
+    <span class="by">by: fera</span>
+    <span class="muted" id="fps">— fps</span>
+  </header>
+  <label class="language-control" title="Til / Язык / Language">
+    <select id="language" aria-label="Til / Язык / Language"><option value="uz">UZ</option><option value="ru">RU</option><option value="en">EN</option></select>
+  </label>
+  <div id="counter" class="panel" aria-live="polite">
+    <div class="num" id="num">–</div>
+    <div class="lbl" id="shapeName" data-i18n="waiting">kutilmoqda</div>
+  </div>
+  <div id="modeHint" hidden></div>
+  <nav id="legend" class="panel" aria-label="3D shapes" hidden></nav>
+  <div id="toolbar" class="panel" hidden>
+    <button id="cameraControl" type="button" data-i18n="stop">Kamerani to‘xtatish</button>
+    <label class="quality-control"><span data-i18n="settings">Grafika</span>
+      <select id="quality" aria-label="Grafika / Graphics"><option value="auto" data-i18n="auto">Avto</option><option value="low" data-i18n="low">Yengil</option><option value="high" data-i18n="high">Yuqori</option></select>
+    </label>
+    <button id="snapshot" type="button" data-i18n="snapshot">Rasm olish</button>
+    <button id="fullscreen" type="button" data-i18n="full">To‘liq ekran</button>
+    <button id="help" type="button" data-i18n="help">Yordam</button>
+    <button id="home" type="button" data-i18n="home">Chiqish</button>
+  </div>
+  <div id="fera-sign">by: fera</div>
+  <main id="start">
+    <div class="start-inner">
+      <div class="eyebrow">GESTURE · CREATE · EXPLORE</div>
+      <h1>Fera<b>Visual</b></h1>
+      <div class="byline">by: fera</div>
+      <p data-i18n="intro">Kameraga qo‘lingizni ko‘rsating. Barmoqlar soni shaklni tanlaydi, ikki ochiq qo‘l prizmani kattalashtiradi, musht — shar.</p>
+      <div class="start-actions">
+        <button id="go" type="button" data-i18n="go" disabled>Boshlash</button>
+        <button id="demo" type="button" data-i18n="demo" disabled>Kamerasiz sinash</button>
+        <button id="cancel" type="button" data-i18n="cancel" hidden>Bekor qilish</button>
+      </div>
+      <p class="privacy" data-i18n="privacy">Video faqat qurilmangizda qayta ishlanadi. Serverga yuborilmaydi.</p>
+      <div id="status" role="status" aria-live="polite" data-i18n="ready">Kameraga ruxsat berib boshlang yoki kamerasiz sinab ko‘ring.</div>
+      <span class="version">FeraVisual 1.1</span>
+    </div>
+    <noscript>FeraVisual ishlashi uchun JavaScript’ni yoqing. Enable JavaScript to use FeraVisual.</noscript>
+  </main>
+  <dialog id="helpDialog">
+    <h2 data-i18n="helpTitle">Qanday ishlaydi?</h2>
+    <p data-i18n="helpBody"></p>
+    <form method="dialog"><button data-i18n="close">Yopish</button></form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="/bootstrap.js"></script>
+</body>
+</html>

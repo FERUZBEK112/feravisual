@@ -1,0 +1,484 @@
+import { CFG, OneEuro, fingerState, GestureStabilizer, classifyHands } from "./tracking.js";
+
+import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+
+import { $, tr, shapeName, shapeKeys, status, toast, applyLanguage } from "./ui.js";
+
+export function createApp() {
+/* =====================================================================
+   SOZLAMALAR — aniqlikni shu yerdan boshqarasiz
+   ===================================================================== */
+
+
+const SHAPE_DEFS = {
+  1:    { name: "Tetraedr",   color: 0x35ff9a, geo: () => new THREE.TetrahedronGeometry(1) },
+  2:    { name: "Kub",        color: 0x22e0ff, geo: () => new THREE.BoxGeometry(1.25, 1.25, 1.25) },
+  3:    { name: "Piramida",   color: 0xffd93a, geo: () => new THREE.ConeGeometry(1, 1.4, 4, 1) },
+  4:    { name: "Oktaedr",    color: 0xff9a2e, geo: () => new THREE.OctahedronGeometry(1.1) },
+  5:    { name: "Ikosaedr",   color: 0xff6a3d, geo: () => new THREE.IcosahedronGeometry(1.05) },
+  two:  { name: "Prizma",     color: 0xff4fa0, geo: () => new THREE.CylinderGeometry(1, 1, 1.15, 5, 1) },
+  fist: { name: "Shar",       color: 0xcfd8ff, geo: () => new THREE.SphereGeometry(1, 12, 8) },
+};
+const LEGEND = [["1","1 barmoq"],["2","2"],["3","3"],["4","4"],["5","5"],["two","2 qo'l"],["fist","Musht"]];
+
+/* =====================================================================
+   DOM
+   ===================================================================== */
+const video = $("video"), glCanvas = $("gl"), handCanvas = $("hands"), hctx = handCanvas.getContext("2d");
+const legendEl = $("legend");
+legendEl.replaceChildren();
+for (const [k, label] of LEGEND) {
+  const d = document.createElement("button"); d.type = "button"; d.dataset.key = k; d.setAttribute("aria-pressed", "false");
+  d.innerHTML = `<i style="background:#${SHAPE_DEFS[k].color.toString(16).padStart(6,"0")}"></i><span>${label} · ${SHAPE_DEFS[k].name}</span>`;
+  d.onclick = () => selectShape(k);
+  legendEl.appendChild(d);
+}
+
+/* =====================================================================
+   THREE.JS: fon (video) + 3D sahna + bloom
+   ===================================================================== */
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
+let quality = 'auto', effectiveLow = false, mode = 'home', running = false, rafId = 0, operation = 0, cameraStream = null;
+let lastDetect = 0, adaptiveTime = 0, manualKey = '2', userMoved = false;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+try { const saved = localStorage.getItem('fv.quality'); if (['auto', 'low', 'high'].includes(saved)) quality = saved; } catch {}
+$('quality').value = quality;
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+
+// Fon: video, oynalangan, oq-qora, qorong'ilashtirilgan, vinyetka bilan (bloom'ga tushmasligi uchun past yorqinlik)
+const bgScene = new THREE.Scene();
+const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const videoTex = new THREE.VideoTexture(video);
+videoTex.colorSpace = THREE.SRGBColorSpace;
+const bgMat = new THREE.ShaderMaterial({
+  uniforms: { tex: { value: videoTex }, showVideo: { value: 0 }, screen: { value: new THREE.Vector2(1, 1) }, vsize: { value: new THREE.Vector2(16, 9) } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+  fragmentShader: `
+    uniform sampler2D tex; uniform float showVideo; uniform vec2 screen; uniform vec2 vsize; varying vec2 vUv;
+    void main(){
+      vec2 uv = vec2(1.0 - vUv.x, vUv.y);                       // oyna
+      float s = max(screen.x / vsize.x, screen.y / vsize.y);    // object-fit: cover
+      vec2 vuv = (uv * screen - (screen - vsize * s) * 0.5) / (vsize * s);
+      vec3 c = texture2D(tex, vuv).rgb;
+      float g = dot(c, vec3(0.299, 0.587, 0.114));
+      g = pow(g, 1.15) * 0.42;                                    // bloom chegarasidan past
+      float vig = 1.0 - smoothstep(0.35, 1.15, length(vUv - 0.5) * 1.6);
+      vec3 backdrop = mix(vec3(0.018, 0.012, 0.025), vec3(0.06, 0.02, 0.055), vig);
+      gl_FragColor = vec4(mix(backdrop, vec3(g * vig) * vec3(0.95, 0.97, 1.05), showVideo), 1.0);
+    }`,
+  depthWrite: false, depthTest: false,
+});
+bgScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMat));
+
+// Asosiy sahna: perspektiv kamera, z=0 tekisligida 1 birlik = 1 piksel
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(bgScene, bgCam));
+const mainPass = new RenderPass(scene, camera); mainPass.clear = false; mainPass.clearDepth = true;
+composer.addPass(mainPass);
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 1.35, 0.55, 0.5);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+const lineMaterials = [];
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); composer.setSize(w, h); bloom.setSize(w, h);
+  camera.aspect = w / h;
+  camera.position.set(0, 0, (h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  camera.updateProjectionMatrix();
+  bgMat.uniforms.screen.value.set(w, h);
+  const dpr = renderer.getPixelRatio();
+  handCanvas.width = Math.round(w * dpr); handCanvas.height = Math.round(h * dpr);
+  hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const m of lineMaterials) m.resolution.set(w, h);
+}
+addEventListener("resize", resize);
+
+/* ---------- Neon simli shakllar ---------- */
+function buildShape(key) {
+  const def = SHAPE_DEFS[key];
+  const geo = def.geo();
+  const edges = new THREE.EdgesGeometry(geo, 1);
+  const group = new THREE.Group();
+  const color = new THREE.Color(def.color);
+
+  const lg = new LineSegmentsGeometry().fromEdgesGeometry(edges);
+  // Tashqi yorqin chiziq (bloom shu orqali nur sochadi)
+  const glowMat = new LineMaterial({ color: color.clone().multiplyScalar(1.6), linewidth: 3.2, transparent: true });
+  // Ichki oq yadro — "neon naycha" effekti
+  const coreMat = new LineMaterial({ color: color.clone().lerp(new THREE.Color(1, 1, 1), 0.7), linewidth: 1.1, transparent: true });
+  lineMaterials.push(glowMat, coreMat);
+  group.add(new LineSegments2(lg, glowMat), new LineSegments2(lg, coreMat));
+
+  // Uchlardagi nuqtalar
+  const pos = geo.attributes.position, seen = new Set(), pts = [];
+  for (let i = 0; i < pos.count; i++) {
+    const k = [pos.getX(i), pos.getY(i), pos.getZ(i)].map(v => v.toFixed(3)).join();
+    if (!seen.has(k)) { seen.add(k); pts.push(pos.getX(i), pos.getY(i), pos.getZ(i)); }
+  }
+  if (pts.length / 3 <= 40) {
+    const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const pm = new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, transparent: true });
+    group.add(new THREE.Points(pg, pm));
+  }
+  group.visible = false;
+  scene.add(group);
+  geo.dispose(); edges.dispose();
+  return { key, group, color, presence: 0, spin: 0, mats: group.children.map(c => c.material) };
+}
+const shapes = Object.fromEntries(Object.keys(SHAPE_DEFS).map(k => [k, buildShape(k)]));
+resize();
+
+/* =====================================================================
+   FILTRLAR VA GEOMETRIYA
+   ===================================================================== */
+// Videoning normallashgan koordinatasi -> ekran piksellari (object-fit: cover + oyna)
+function toScreen(p) {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720, sw = innerWidth, sh = innerHeight;
+  const s = Math.max(sw / vw, sh / vh), dw = vw * s, dh = vh * s;
+  return { x: sw - ((sw - dw) / 2 + p.x * dw), y: (sh - dh) / 2 + p.y * dh };
+}
+
+/* =====================================================================
+   QO'LNI TAHLIL QILISH
+   ===================================================================== */
+
+const handMem = new Map(); // har bir qo'l uchun: filtrlar va barmoq holatlari (gisterezis)
+
+function getMem(key) {
+  if (!handMem.has(key)) handMem.set(key, {
+    filters: Array.from({ length: 21 }, () => [new OneEuro(CFG.filterMinCutoff, CFG.filterBeta), new OneEuro(CFG.filterMinCutoff, CFG.filterBeta)]),
+    open: [false, false, false, false, false], seen: 0,
+  });
+  return handMem.get(key);
+}
+
+function analyzeHand(norm, world, key, t) {
+  const mem = getMem(key); mem.seen = t;
+  mem.open = fingerState(world, mem.open);
+
+  // 2) Ekran koordinatalari — One Euro filtri bilan silliqlangan
+  const px = norm.map((p, i) => { const s = toScreen(p); return { x: mem.filters[i][0].filter(s.x, t), y: mem.filters[i][1].filter(s.y, t) }; });
+  const palm = { x: (px[0].x + px[5].x + px[9].x + px[13].x + px[17].x) / 5, y: (px[0].y + px[5].y + px[9].y + px[13].y + px[17].y) / 5 };
+  const size = Math.hypot(px[0].x - px[9].x, px[0].y - px[9].y);
+  const roll = Math.atan2(px[9].x - px[0].x, -(px[9].y - px[0].y));
+  return { key, px, palm, size, roll, open: [...mem.open], count: mem.open.filter(Boolean).length };
+}
+
+/* =====================================================================
+   IMO-ISHORA BARQARORLASHTIRISH (ovoz berish)
+   ===================================================================== */
+const voter = new GestureStabilizer();
+let gesture = null;
+function stabilize(raw, t) { gesture = voter.update(raw, t); return gesture; }
+
+/* =====================================================================
+   SHAKL HOLATI (prujina bilan silliq harakat)
+   ===================================================================== */
+const pose = { x: innerWidth / 2, y: innerHeight / 2, s: 120, roll: 0, tx: innerWidth / 2, ty: innerHeight / 2, ts: 120, troll: 0, init: false };
+
+function targetFromHands(hands, g) {
+  if (!hands.length || !g) return;
+  if (g === "two" && hands.length === 2) {
+    const [a, b] = hands[0].palm.x < hands[1].palm.x ? [hands[0], hands[1]] : [hands[1], hands[0]];
+    const d = Math.hypot(b.palm.x - a.palm.x, b.palm.y - a.palm.y);
+    pose.tx = (a.palm.x + b.palm.x) / 2;
+    pose.ty = Math.min(a.palm.y, b.palm.y) - Math.max(a.size, b.size) * 1.2 - d * 0.18;
+    pose.ts = d * 0.33;
+    pose.troll = Math.atan2(b.palm.y - a.palm.y, b.palm.x - a.palm.x);
+  } else {
+    const h = hands.reduce((m, x) => (x.count > m.count ? x : m), hands[0]);
+    const lift = g === "fist" ? 1.5 : 2.0 + (h.count - 1) * 0.12;
+    pose.tx = h.palm.x + Math.sin(h.roll) * h.size * lift;
+    pose.ty = h.palm.y - Math.cos(h.roll) * h.size * lift;
+    pose.ts = h.size * (g === "fist" ? 0.42 : 0.5 + h.count * 0.07);
+    pose.troll = -h.roll * 0.7;
+  }
+  pose.ts = Math.min(Math.max(pose.ts, 20), innerWidth * 0.30, innerHeight * 0.32);
+  const margin = Math.min(pose.ts * 1.2, innerWidth * 0.35);
+  pose.tx = Math.max(margin, Math.min(innerWidth - margin, pose.tx));
+  pose.ty = Math.max(margin + 50, Math.min(innerHeight - margin - 145, pose.ty));
+  if (!pose.init) { Object.assign(pose, { x: pose.tx, y: pose.ty, s: pose.ts, roll: pose.troll, init: true }); }
+}
+
+/* =====================================================================
+   QO'L SKELETINI CHIZISH
+   ===================================================================== */
+const LINKS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+               [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const TIPS = [4, 8, 12, 16, 20];
+function drawHands(hands, accent) {
+  hctx.clearRect(0, 0, innerWidth, innerHeight);
+  for (const h of hands) {
+    const p = h.px;
+    hctx.lineWidth = 1.2; hctx.strokeStyle = "rgba(200,220,255,0.22)";
+    hctx.beginPath(); for (const [a, b] of LINKS) { hctx.moveTo(p[a].x, p[a].y); hctx.lineTo(p[b].x, p[b].y); } hctx.stroke();
+    hctx.fillStyle = "rgba(220,230,255,0.45)";
+    for (let i = 0; i < 21; i++) { if (TIPS.includes(i)) continue; hctx.beginPath(); hctx.arc(p[i].x, p[i].y, 1.8, 0, 7); hctx.fill(); }
+    TIPS.forEach((ti, f) => {
+      const on = h.open[f];
+      hctx.beginPath(); hctx.arc(p[ti].x, p[ti].y, on ? 6 : 3, 0, 7);
+      hctx.strokeStyle = on ? accent : "rgba(220,230,255,0.4)"; hctx.lineWidth = on ? 2 : 1;
+      hctx.shadowColor = accent; hctx.shadowBlur = on ? 12 : 0; hctx.stroke(); hctx.shadowBlur = 0;
+    });
+  }
+}
+
+/* =====================================================================
+   ASOSIY SIKL
+   ===================================================================== */
+let landmarker = null, lastVideoTime = -1, hands = [];
+const clock = new THREE.Clock();
+let fpsAcc = 0, fpsN = 0, prevGesture = undefined;
+const easeOutBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+
+function frame() {
+  if (!running) return;
+  rafId = requestAnimationFrame(frame);
+  if (document.hidden) return;
+  const elapsed = clock.getDelta(), dt = Math.min(elapsed, 0.05), t = clock.elapsedTime;
+  fpsAcc += elapsed; fpsN++; if (fpsAcc > 0.5) { $("fps").textContent = Math.round(fpsN / fpsAcc) + " fps"; fpsAcc = 0; fpsN = 0; }
+
+  if (quality === 'auto' && !effectiveLow && mode !== 'home') {
+    adaptiveTime = elapsed > 0.038 ? adaptiveTime + elapsed : Math.max(0, adaptiveTime - elapsed * 0.4);
+    if (adaptiveTime > 4) { effectiveLow = true; applyQuality(); }
+  }
+  if (mode === 'camera' && landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime && performance.now() - lastDetect > (effectiveLow ? 66 : 33)) {
+    lastDetect = performance.now();
+    try {
+    lastVideoTime = video.currentTime;
+    const res = landmarker.detectForVideo(video, performance.now());
+    const used = new Set();
+    hands = res.landmarks.map((lm, i) => {
+      let key = res.handedness?.[i]?.[0]?.categoryName || "H" + i;
+      if (used.has(key)) key += i; used.add(key);
+      return analyzeHand(lm, res.worldLandmarks[i], key, t);
+    });
+    for (const [k, m] of handMem) if (t - m.seen > 1) handMem.delete(k); // eskirgan qo'llarni tozalash
+
+    const raw = classifyHands(hands);
+    stabilize(raw, t);
+    targetFromHands(hands, gesture);
+    } catch (error) { console.error('Tracking stopped:', error); showHome('runtime', true); return; }
+  }
+  if (mode === 'demo') {
+    gesture = manualKey;
+    pose.ts = Math.min(innerWidth * 0.23, innerHeight * 0.24, 180);
+    if (!userMoved) { pose.tx = innerWidth / 2; pose.ty = innerHeight * 0.44; }
+  }
+
+  // HUD
+  if (gesture !== prevGesture) {
+    prevGesture = gesture;
+    const def = gesture ? SHAPE_DEFS[gesture] : null, hex = def ? "#" + def.color.toString(16).padStart(6, "0") : "#666";
+    $("num").textContent = !gesture ? "–" : gesture === "two" ? "2×" : gesture === "fist" ? "✊" : gesture;
+    $("num").style.color = hex;
+    $("shapeName").textContent = shapeName(gesture);
+    for (const el of legendEl.children) {
+      el.classList.toggle("active", el.dataset.key === gesture);
+      el.setAttribute('aria-pressed', String(el.dataset.key === gesture));
+    }
+    if (gesture && shapes[gesture]) shapes[gesture].spin = reducedMotion ? 0 : 6; // paydo bo'lishda aylanish impulsi
+  }
+  $("dot").classList.toggle("on", hands.length > 0);
+  const accent = gesture ? "#" + SHAPE_DEFS[gesture].color.toString(16).padStart(6, "0") : "#ffffff";
+  drawHands(hands, accent);
+
+  // Prujina bilan silliq harakat
+  const k = 1 - Math.exp(-dt * 14), ks = 1 - Math.exp(-dt * 9);
+  pose.x += (pose.tx - pose.x) * k; pose.y += (pose.ty - pose.y) * k;
+  pose.s += (pose.ts - pose.s) * ks; pose.roll += (pose.troll - pose.roll) * ks;
+
+  for (const sh of Object.values(shapes)) {
+    const target = sh.key === gesture ? 1 : 0;
+    sh.presence += (target - sh.presence) * (1 - Math.exp(-dt * (target ? 7 : 12)));
+    if (sh.presence < 0.01 && !target) { sh.group.visible = false; sh.presence = 0; continue; }
+    sh.group.visible = true;
+    sh.spin *= Math.exp(-dt * 3);
+    const g = sh.group;
+    g.position.set(pose.x - innerWidth / 2, innerHeight / 2 - pose.y, 0);
+    g.scale.setScalar(Math.max(0.001, pose.s * easeOutBack(Math.min(1, sh.presence))));
+    g.rotation.x = 0.45 + (reducedMotion ? 0 : Math.sin(t * 0.6) * 0.2);
+    g.rotation.y += reducedMotion ? 0 : dt * (0.8 + sh.spin);
+    g.rotation.z = pose.roll;
+    const pulse = 0.85 + 0.15 * Math.sin(t * 3.2);
+    sh.mats.forEach((m, i) => { m.opacity = sh.presence * (i === 0 ? pulse : 1); });
+  }
+
+  composer.render();
+}
+
+function resetTracking() {
+  hands = []; gesture = null; prevGesture = undefined;
+  lastVideoTime = -1; lastDetect = 0; voter.reset(); handMem.clear(); pose.init = false;
+}
+function stopCamera() {
+  if (cameraStream) cameraStream.getTracks().forEach(track => { track.onended = null; track.stop(); });
+  cameraStream = null;
+  video.pause(); video.srcObject = null;
+  bgMat.uniforms.showVideo.value = 0;
+  if (landmarker) { try { landmarker.close(); } catch {} landmarker = null; }
+  resetTracking();
+}
+function showHome(message = 'ready', error = false) {
+  operation++;
+  running = false; cancelAnimationFrame(rafId); stopCamera(); mode = 'home';
+  $('start').hidden = false;
+  $('toolbar').hidden = true; $('legend').hidden = true; $('modeHint').hidden = true;
+  $('num').textContent = '–'; $('shapeName').textContent = tr('waiting'); $('dot').classList.remove('on');
+  hctx.clearRect(0, 0, innerWidth, innerHeight);
+  status(message, error);
+}
+function applyQuality() {
+  if (quality !== 'auto') effectiveLow = quality === 'low';
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, effectiveLow ? 1 : quality === 'high' ? 2 : 1.5));
+  bloom.enabled = !effectiveLow;
+  resize();
+}
+function refreshLabels() {
+  $('shapeName').textContent = shapeName(gesture);
+  $('cameraControl').dataset.i18n = mode === 'camera' ? 'stop' : 'camera';
+  $('cameraControl').textContent = tr(mode === 'camera' ? 'stop' : 'camera');
+  $('modeHint').textContent = tr(mode === 'demo' ? 'hint' : 'tracking');
+  $('fullscreen').textContent = tr(document.fullscreenElement ? 'exitFull' : 'full');
+  $('fullscreen').dataset.i18n = document.fullscreenElement ? 'exitFull' : 'full';
+}
+function activate(nextMode) {
+  mode = nextMode;
+  $('start').hidden = true; $('toolbar').hidden = false; $('legend').hidden = false; $('modeHint').hidden = false;
+  for (const el of legendEl.children) el.disabled = mode !== 'demo';
+  refreshLabels(); applyQuality();
+  adaptiveTime = 0;
+  if (!running) { running = true; clock.start(); fpsAcc = 0; fpsN = 0; frame(); }
+}
+function startDemo() {
+  operation++; stopCamera(); userMoved = false;
+  pose.tx = innerWidth / 2; pose.ty = innerHeight * 0.44; pose.troll = 0;
+  activate('demo');
+}
+function selectShape(key) {
+  if (mode !== 'demo' || !SHAPE_DEFS[key]) return;
+  manualKey = key;
+}
+async function createLandmarker(files, HandLandmarker, delegate) {
+  return HandLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
+    runningMode: 'VIDEO', numHands: 2,
+    minHandDetectionConfidence: 0.7, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6,
+  });
+}
+async function startCamera() {
+  showHome();
+  const current = ++operation;
+  let created = null;
+  try {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      status('secure', true); return;
+    }
+    status('cameraLoading');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode: 'user' }, audio: false,
+    });
+    if (current !== operation || document.hidden) { stream.getTracks().forEach(track => track.stop()); return; }
+    cameraStream = stream;
+    stream.getVideoTracks().forEach(track => { track.onended = () => showHome('cameraEnded', true); });
+    video.srcObject = stream;
+    await video.play();
+    if (current !== operation) return;
+    bgMat.uniforms.vsize.value.set(video.videoWidth || 1280, video.videoHeight || 720);
+    status('modelLoading');
+    const { FilesetResolver, HandLandmarker } = await import('/vendor/mediapipe/vision_bundle.mjs');
+    if (current !== operation) return;
+    const files = await FilesetResolver.forVisionTasks('/vendor/mediapipe/wasm');
+    if (current !== operation) return;
+    try { created = await createLandmarker(files, HandLandmarker, 'GPU'); }
+    catch {
+      if (current !== operation) return;
+      status('cpu'); created = await createLandmarker(files, HandLandmarker, 'CPU');
+    }
+    if (current !== operation || document.hidden) { created.close(); return; }
+    landmarker = created;
+    bgMat.uniforms.showVideo.value = 1;
+    resetTracking();
+    activate('camera');
+  } catch (error) {
+    if (current !== operation) { if (created) created.close(); return; }
+    console.error('Camera start:', error);
+    const key = error.name === 'NotAllowedError' || error.name === 'SecurityError' ? 'denied'
+      : error.name === 'NotFoundError' ? 'missing'
+      : error.name === 'NotReadableError' || error.name === 'AbortError' ? 'busy' : 'loadError';
+    showHome(key, true);
+  }
+}
+$('cameraControl').onclick = () => showHome(mode === 'camera' ? 'stopped' : 'ready');
+$('home').onclick = () => showHome('stopped');
+$('quality').onchange = event => {
+  quality = event.target.value;
+  effectiveLow = quality === 'low'; adaptiveTime = 0;
+  try { localStorage.setItem('fv.quality', quality); } catch {}
+  applyQuality();
+};
+$('help').onclick = () => $('helpDialog').showModal();
+$('fullscreen').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+    else toast('fullError');
+  } catch { toast('fullError'); }
+};
+document.addEventListener('fullscreenchange', refreshLabels);
+document.addEventListener('languagechange', refreshLabels);
+$('snapshot').onclick = () => {
+  try {
+    composer.render();
+    const capture = document.createElement('canvas');
+    capture.width = glCanvas.width; capture.height = glCanvas.height;
+    const ctx = capture.getContext('2d');
+    ctx.drawImage(glCanvas, 0, 0); ctx.drawImage(handCanvas, 0, 0, capture.width, capture.height);
+    const scale = capture.width / innerWidth;
+    ctx.font = `${16 * scale}px system-ui`; ctx.fillStyle = '#e8d7e4';
+    ctx.fillText('FeraVisual · by fera', 24 * scale, capture.height - 24 * scale);
+    capture.toBlob(blob => {
+      if (!blob) { toast('snapshotError'); return; }
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = 'FeraVisual-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000); toast('captured');
+    }, 'image/png');
+  } catch { toast('snapshotError'); }
+};
+glCanvas.addEventListener('pointerdown', event => {
+  if (mode !== 'demo') return;
+  glCanvas.setPointerCapture(event.pointerId); userMoved = true;
+  pose.tx = event.clientX; pose.ty = event.clientY;
+});
+glCanvas.addEventListener('pointermove', event => {
+  if (mode !== 'demo' || !glCanvas.hasPointerCapture(event.pointerId)) return;
+  pose.tx = event.clientX; pose.ty = event.clientY;
+});
+glCanvas.addEventListener('pointerup', event => {
+  if (glCanvas.hasPointerCapture(event.pointerId)) glCanvas.releasePointerCapture(event.pointerId);
+});
+addEventListener('keydown', event => {
+  if (event.target.matches('button,select,input,textarea') || $('helpDialog').open) return;
+  if (mode === 'demo' && /^[1-7]$/.test(event.key)) selectShape(shapeKeys[Number(event.key) - 1]);
+  if (event.key === 'Escape' && mode !== 'home') showHome('stopped');
+});
+addEventListener('pagehide', () => showHome('paused'));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && (cameraStream || mode === 'camera')) showHome('paused');
+});
+glCanvas.addEventListener('webglcontextlost', event => { event.preventDefault(); showHome('webgl', true); });
+applyLanguage();
+return { startCamera, startDemo, cancel: () => showHome() };
+}
