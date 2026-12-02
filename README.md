@@ -1,22 +1,29 @@
-# FeraVisual · by fera
+# FeraVisual Studio 2.0 · by fera
 
-Interactive neon 3D geometry controlled by hand gestures. Based on the original FeraVisual HTML supplied by the owner, preserving its seven shapes, colours, mirrored monochrome camera, hand skeleton and gesture smoothing.
+An interactive visual studio controlled by hand gestures, mouse or touch. Version 2.0 expands the owner's original seven shapes into 19 animated scenes, while preserving the mirrored monochrome camera, hand skeleton and gesture smoothing.
 
 ## Features
 
-- 1–5 fingers: tetrahedron, cube, pyramid, octahedron and icosahedron.
-- Two open hands: a prism that scales with the distance between the palms.
-- Fist: sphere.
+- Cosmos: galaxy, solar system, Saturn and black hole.
+- Nature: DNA double helix, butterfly, flower and jellyfish.
+- Energy: portal, atom, wave and beating particle heart.
+- Classics: tetrahedron, cube, pyramid, octahedron, icosahedron, prism and sphere.
+- Category gallery, saved favorites, previous/next and shuffle.
+- Keep one scene selected or switch a collection with 1–5 fingers, two open palms and a fist. Two open palms resize any scene.
 - UZ / RU / EN interface with saved language preference.
-- Camera-free mode: shape buttons, keys 1–7 and pointer/touch dragging.
+- Camera-free mode: drag to rotate, scroll/pinch to scale; keys 1–7 select from the active gesture collection.
+- Size, animation speed, glow, four palettes, cosmic/black/camera backgrounds, pause, energy pulse and focus mode.
+- Space pauses, E triggers energy and H toggles focus when a form control is not focused.
 - Auto, low and high graphics settings; auto reduces rendering cost after sustained low frame rates.
-- PNG snapshots, fullscreen where supported, in-app instructions.
+- Effects load on demand; unused effects are disposed after transitions to limit GPU memory.
+- PNG snapshots and up to 30-second silent video recordings (WebM or MP4, depending on browser support).
+- Share links preserve the chosen scene and palette; fullscreen where supported and in-app instructions.
 - Camera permission/error recovery, cancellable startup, stream cleanup and GPU-to-CPU tracking fallback.
 - Camera stops when its tab is hidden or the experience is closed.
 
 ## Privacy
 
-Camera frames and hand landmarks stay inside the browser. No account, analytics, upload endpoint, microphone or external runtime CDN is used. A snapshot is downloaded to the visitor's device only when they press Snapshot. Language and graphics preferences use localStorage when available.
+Camera frames and hand landmarks stay inside the browser. No account, analytics, upload endpoint, microphone or external runtime CDN is used. Snapshots and recordings download to the visitor's device after they initiate capture. Language, graphics preferences and favorites use localStorage when available.
 
 Three.js, MediaPipe JavaScript/WASM and the hand model are served from this app's own origin. The build downloads the fixed model version from Google and verifies its SHA-256 before including it. Library versions are pinned in package-lock.json.
 
@@ -40,10 +47,12 @@ Connect this repository's `main` branch. The Dockerfile installs the exact depen
 
 ## Compatibility
 
-A modern browser with WebGL, WebAssembly, ES modules and import maps is required. Camera mode additionally needs a working camera and permission. Actual tracking accuracy depends on lighting, camera framing and hardware; keep the full hand in view. Browser restrictions and hardware can prevent fullscreen or camera access. Camera-free mode is available when no camera is present.
+A modern browser with WebGL, WebAssembly, ES modules and import maps is required. Camera mode additionally needs a working camera and permission. Actual tracking accuracy depends on lighting, camera framing and hardware; keep the full hand in view. Browser restrictions and hardware can prevent fullscreen or camera access. Camera-free mode is available when no camera is present, but still requires WebGL. Video capture needs canvas captureStream and a supported MediaRecorder codec; it is capped at 1280×720 and 30 seconds. The solar system and atom are artistic representations, not to scale.
 
 ## Verification
 
-`npm test` checks health, asset availability and MIME types, cache revalidation, invalid requests, path traversal, gesture voting, tracking loss, two-hand classification, angle calculation and position smoothing. All 10 checks passed before publication. Browser checks confirmed the start screen, UZ/RU/EN switching and the unsupported-WebGL error path. The test browser had WebGL disabled, so live 3D rendering, snapshots and real-camera tracking remain unverified on physical devices.
+`npm test` covers server health, asset availability and MIME types, cache revalidation, invalid requests, path traversal, gesture voting, tracking loss, two-hand classification, angle calculation, position smoothing, the 19-scene catalogue, gesture-to-scene mapping and share-link validation. Each of the 12 new effects is checked for finite geometry and transforms across animation steps, quality switching and GPU resource disposal. All 25 tests passed before publication. `npm run check` validates JavaScript syntax.
+
+Browser checks confirmed the new desktop and 390-pixel mobile start screen, UZ/RU/EN switching and the unsupported-WebGL error path. The test browser had WebGL disabled, so live 3D rendering, captures and real-camera tracking remain unverified on physical devices.
 
 Third-party code retains its original licences: Three.js (MIT), MediaPipe Tasks Vision (Apache-2.0). The hand model is distributed by Google MediaPipe. FeraVisual branding and original interface: fera.

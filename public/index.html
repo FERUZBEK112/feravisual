@@ -1,71 +1,70 @@
 <!DOCTYPE html>
 <html lang="uz">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#09080d">
-  <meta name="description" content="FeraVisual — qo‘l harakatlari bilan neon 3D shakllarni boshqaring. By fera. Video faqat qurilmangizda qayta ishlanadi.">
-  <meta property="og:title" content="FeraVisual — by fera">
-  <meta property="og:description" content="Qo‘lingiz bilan 3D shakllarni boshqaring. Telefon va kompyuter uchun.">
-  <meta property="og:type" content="website">
-  <title>FeraVisual — by fera</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css">
-  <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#09090f">
+<meta name="description" content="FeraVisual Studio — qo‘l bilan boshqariladigan galaktikalar, tabiat va energiya. 19 ta interaktiv sahna. By fera.">
+<meta property="og:title" content="FeraVisual Studio 2.0 — by fera">
+<meta property="og:description" content="Qo‘lingiz bilan butun bir olam yarating. 19 ta interaktiv sahna, rasm va video.">
+<meta property="og:type" content="website">
+<title>FeraVisual Studio — by fera</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}</script>
 </head>
 <body>
-  <video id="video" playsinline muted aria-hidden="true"></video>
-  <canvas id="gl" aria-label="Interactive 3D shapes"></canvas>
-  <canvas id="hands" aria-hidden="true"></canvas>
-  <header id="top" class="panel">
-    <span class="dot" id="dot" aria-hidden="true"></span>
-    <span class="title">FeraVisual</span>
-    <span class="by">by: fera</span>
-    <span class="muted" id="fps">— fps</span>
-  </header>
-  <label class="language-control" title="Til / Язык / Language">
-    <select id="language" aria-label="Til / Язык / Language"><option value="uz">UZ</option><option value="ru">RU</option><option value="en">EN</option></select>
-  </label>
-  <div id="counter" class="panel" aria-live="polite">
-    <div class="num" id="num">–</div>
-    <div class="lbl" id="shapeName" data-i18n="waiting">kutilmoqda</div>
+<video id="video" playsinline muted aria-hidden="true"></video>
+<canvas id="gl" aria-label="Interactive visual scene"></canvas>
+<canvas id="hands" aria-hidden="true"></canvas>
+<header id="top" class="app-header">
+ <a class="brand" href="/" aria-label="FeraVisual"><img src="/favicon.svg" alt="" width="32" height="32"><span>Fera<b>Visual</b><small>by fera</small></span></a>
+ <span class="version-chip">STUDIO 2.0</span>
+ <div class="header-end"><span class="dot" id="dot" aria-hidden="true"></span><span id="fps">— fps</span><label class="language-control"><select id="language" aria-label="Til / Язык / Language"><option value="uz">UZ</option><option value="ru">RU</option><option value="en">EN</option></select></label></div>
+</header>
+<div id="experience" hidden>
+ <section id="sceneInfo"><span id="activeCategory" class="eyebrow"></span><h2 id="activeTitle"></h2><p id="activeDescription"></p><div class="scene-pagination"><span id="scenePosition"></span><button id="favorite" type="button" aria-label="Favorite">☆</button></div></section>
+ <div id="counter" class="panel"><span id="num">–</span><span id="shapeName"></span></div>
+ <div id="modeHint"></div>
+ <div class="scene-navigation"><button id="prevScene" data-i18n="previous">Oldingi</button><button id="nextScene" data-i18n="next">Keyingi</button></div>
+ <nav id="legend" aria-label="Gesture scenes" hidden></nav>
+ <nav id="toolbar" class="panel" aria-label="Studio controls">
+  <button id="openStudio" class="primary" data-i18n="studio">Sahnalar</button><button id="openSettings" data-i18n="customize">Sozlash</button><span class="toolbar-separator"></span>
+  <button id="burst" data-i18n="burst">Energiya</button><button id="pauseMotion" data-i18n="pauseMotion">Pauza</button><button id="shuffle" data-i18n="shuffle">Tasodifiy</button>
+  <button id="snapshot" data-i18n="snapshot">Rasm olish</button><button id="record" data-i18n="record">Video yozish</button><button id="focus" data-i18n="focus">Fokus</button>
+ </nav>
+ <div class="bottom-meta"><span id="fera-sign">FeraVisual · by fera</span><div><button id="cameraControl" data-i18n="stop">Kamerani to‘xtatish</button><button id="share" data-i18n="share">Ulashish</button><button id="fullscreen" data-i18n="full">To‘liq ekran</button><button id="help" data-i18n="help">Yordam</button><button id="home" data-i18n="home">Chiqish</button></div></div>
+</div>
+<button id="exitFocus" data-i18n="showControls" hidden>Boshqaruvni ko‘rsatish</button>
+<div id="recordStatus" role="status" hidden><i></i><span id="recordTime">00:00</span><button id="finishRecording" data-i18n="stopRecord">Yozishni tugatish</button></div>
+<main id="start">
+ <div class="hero-grid">
+  <div class="hero-copy"><span class="eyebrow" data-i18n="heroTag">INTERAKTIV VIZUAL STUDIYA</span><h1><span data-i18n="heroTitle">Tasavvuringizga</span><br><em data-i18n="heroAccent">harakat bering.</em></h1><p class="intro" data-i18n="intro"></p>
+   <div class="start-actions"><button id="go" class="primary large" data-i18n="go" disabled>Kamera bilan boshlash</button><button id="demo" class="secondary large" data-i18n="demo" disabled>Kamerasiz sinash</button><button id="cancel" class="secondary" data-i18n="cancel" hidden>Bekor qilish</button></div>
+   <p class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9S4 17 4 12V6Z"/><path d="m8 12 3 3 5-6"/></svg><span data-i18n="privacy"></span></p>
+   <div id="status" role="status" aria-live="polite" data-i18n="ready"></div>
   </div>
-  <div id="modeHint" hidden></div>
-  <nav id="legend" class="panel" aria-label="3D shapes" hidden></nav>
-  <div id="toolbar" class="panel" hidden>
-    <button id="cameraControl" type="button" data-i18n="stop">Kamerani to‘xtatish</button>
-    <label class="quality-control"><span data-i18n="settings">Grafika</span>
-      <select id="quality" aria-label="Grafika / Graphics"><option value="auto" data-i18n="auto">Avto</option><option value="low" data-i18n="low">Yengil</option><option value="high" data-i18n="high">Yuqori</option></select>
-    </label>
-    <button id="snapshot" type="button" data-i18n="snapshot">Rasm olish</button>
-    <button id="fullscreen" type="button" data-i18n="full">To‘liq ekran</button>
-    <button id="help" type="button" data-i18n="help">Yordam</button>
-    <button id="home" type="button" data-i18n="home">Chiqish</button>
-  </div>
-  <div id="fera-sign">by: fera</div>
-  <main id="start">
-    <div class="start-inner">
-      <div class="eyebrow">GESTURE · CREATE · EXPLORE</div>
-      <h1>Fera<b>Visual</b></h1>
-      <div class="byline">by: fera</div>
-      <p data-i18n="intro">Kameraga qo‘lingizni ko‘rsating. Barmoqlar soni shaklni tanlaydi, ikki ochiq qo‘l prizmani kattalashtiradi, musht — shar.</p>
-      <div class="start-actions">
-        <button id="go" type="button" data-i18n="go" disabled>Boshlash</button>
-        <button id="demo" type="button" data-i18n="demo" disabled>Kamerasiz sinash</button>
-        <button id="cancel" type="button" data-i18n="cancel" hidden>Bekor qilish</button>
-      </div>
-      <p class="privacy" data-i18n="privacy">Video faqat qurilmangizda qayta ishlanadi. Serverga yuborilmaydi.</p>
-      <div id="status" role="status" aria-live="polite" data-i18n="ready">Kameraga ruxsat berib boshlang yoki kamerasiz sinab ko‘ring.</div>
-      <span class="version">FeraVisual 1.1</span>
-    </div>
-    <noscript>FeraVisual ishlashi uchun JavaScript’ni yoqing. Enable JavaScript to use FeraVisual.</noscript>
-  </main>
-  <dialog id="helpDialog">
-    <h2 data-i18n="helpTitle">Qanday ishlaydi?</h2>
-    <p data-i18n="helpBody"></p>
-    <form method="dialog"><button data-i18n="close">Yopish</button></form>
-  </dialog>
-  <div id="toast" role="status" hidden></div>
-  <script type="module" src="/bootstrap.js"></script>
-</body>
-</html>
+  <div class="hero-art" aria-hidden="true"><div class="orbital-halo"></div><div id="heroGalaxy"></div><div class="art-label"><span>LIVE IMAGINATION</span><span>01 — GALAXY</span></div><div class="art-coordinate">F V / 0 2</div></div>
+ </div>
+ <section class="featured-section"><div class="section-label"><span data-i18n="collection">Sahnalar to‘plami</span><span data-i18n="sceneCount">19 ta interaktiv sahna</span></div><div id="featured"></div></section>
+ <footer class="start-footer"><span>DESIGNED BY FERA</span><div><span data-i18n="feature1"></span><span data-i18n="feature2"></span><span data-i18n="feature3"></span></div><span>v2.0</span></footer>
+ <noscript>FeraVisual uchun JavaScript kerak. Enable JavaScript to use FeraVisual.</noscript>
+</main>
+<dialog id="studioDialog" class="gallery-dialog"><div class="dialog-top"><div><span class="eyebrow">FERAVISUAL STUDIO</span><h2 data-i18n="collection"></h2></div><form method="dialog"><button class="close-button" data-i18n="close">Yopish</button></form></div><nav id="categories" aria-label="Categories"></nav><div id="sceneGrid"></div><p id="emptyFavorites" data-i18n="emptyFavorites" hidden></p></dialog>
+<dialog id="settingsDialog" class="settings-dialog"><div class="dialog-top"><h2 data-i18n="customize">Sozlash</h2><form method="dialog"><button class="close-button" data-i18n="close">Yopish</button></form></div>
+ <div class="range-row"><label for="size" data-i18n="size"></label><output id="sizeValue">1.0×</output><input id="size" type="range" min="0.4" max="1.8" step="0.1" value="1"></div>
+ <div class="range-row"><label for="speed" data-i18n="speed"></label><output id="speedValue">1.0×</output><input id="speed" type="range" min="0.1" max="2" step="0.1" value="1"></div>
+ <div class="range-row"><label for="glow" data-i18n="glow"></label><output id="glowValue">1.0×</output><input id="glow" type="range" min="0" max="2" step="0.1" value="1"></div>
+ <div class="setting-row"><label for="palette" data-i18n="palette"></label><select id="palette"><option value="original" data-i18n="original"></option><option value="aurora" data-i18n="aurora"></option><option value="sunset" data-i18n="sunset"></option><option value="ice" data-i18n="ice"></option></select></div>
+ <div class="setting-row"><label for="backdrop" data-i18n="backdrop"></label><select id="backdrop"><option value="space" data-i18n="space"></option><option value="dark" data-i18n="dark"></option><option value="camera" data-i18n="cameraBackground"></option></select></div>
+ <div class="setting-row"><label for="quality" data-i18n="settings"></label><select id="quality"><option value="auto" data-i18n="auto"></option><option value="low" data-i18n="low"></option><option value="high" data-i18n="high"></option></select></div>
+ <div class="setting-divider"></div>
+ <div class="setting-row"><label for="controlMode" data-i18n="controlMode"></label><select id="controlMode"><option value="selected" data-i18n="selectedScene"></option><option value="gesture" data-i18n="gestureScenes"></option></select></div>
+ <div class="setting-row"><label for="gestureCollection" data-i18n="gestureCollection"></label><select id="gestureCollection"><option value="cosmos" data-i18n="cosmos"></option><option value="nature" data-i18n="nature"></option><option value="energy" data-i18n="energy"></option><option value="shapes" data-i18n="shapes"></option></select></div>
+ <label class="checkbox-row"><input id="skeleton" type="checkbox" checked><span data-i18n="skeleton"></span></label><button id="resetView" class="secondary wide" data-i18n="resetView"></button>
+</dialog>
+<dialog id="helpDialog"><h2 data-i18n="helpTitle"></h2><p data-i18n="helpBody"></p><form method="dialog"><button class="secondary" data-i18n="close"></button></form></dialog>
+<dialog id="shareDialog"><h2 data-i18n="shareTitle"></h2><input id="shareUrl" type="text" readonly aria-label="Scene link"><form method="dialog"><button class="secondary" data-i18n="close"></button></form></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/bootstrap.js"></script>
+</body></html>

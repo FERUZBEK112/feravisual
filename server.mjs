@@ -22,7 +22,7 @@ export function makeServer() {
     catch { res.writeHead(400); res.end('Bad request'); return; }
     if (pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ status: 'ok', app: 'FeraVisual', version: '1.1.0' })); return;
+      res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ status: 'ok', app: 'FeraVisual', version: '2.0.0' })); return;
     }
     if (pathname === '/') pathname = '/index.html';
     const file = resolve(root, '.' + pathname);

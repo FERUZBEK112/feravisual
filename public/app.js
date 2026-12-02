@@ -9,9 +9,19 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 
-import { $, tr, shapeName, shapeKeys, status, toast, applyLanguage } from "./ui.js";
+import { $, tr, shapeKeys, status, toast, applyLanguage } from "./ui.js";
+import { createEffect } from './effects.js';
+import { BY_ID, readSharedScene, sceneForGesture } from './catalog.js';
+import { initializeStudio } from './studio-ui.js';
+import { createCapture } from './capture.js';
 
 export function createApp() {
+const shared=readSharedScene(location.search);
+let selected=shared.scene, animationTime=0, paused=false, burstAmount=0, focusMode=false;
+const settings={size:1,speed:1,glow:1,palette:shared.palette,backdrop:'space',controlMode:'selected',gestureCollection:'cosmos',skeleton:true};
+const rotation={x:0,y:0}, pointerMap=new Map();
+const effects=new Map();
+let studio,capture;
 /* =====================================================================
    SOZLAMALAR — aniqlikni shu yerdan boshqarasiz
    ===================================================================== */
@@ -26,27 +36,14 @@ const SHAPE_DEFS = {
   two:  { name: "Prizma",     color: 0xff4fa0, geo: () => new THREE.CylinderGeometry(1, 1, 1.15, 5, 1) },
   fist: { name: "Shar",       color: 0xcfd8ff, geo: () => new THREE.SphereGeometry(1, 12, 8) },
 };
-const LEGEND = [["1","1 barmoq"],["2","2"],["3","3"],["4","4"],["5","5"],["two","2 qo'l"],["fist","Musht"]];
-
-/* =====================================================================
-   DOM
-   ===================================================================== */
-const video = $("video"), glCanvas = $("gl"), handCanvas = $("hands"), hctx = handCanvas.getContext("2d");
-const legendEl = $("legend");
-legendEl.replaceChildren();
-for (const [k, label] of LEGEND) {
-  const d = document.createElement("button"); d.type = "button"; d.dataset.key = k; d.setAttribute("aria-pressed", "false");
-  d.innerHTML = `<i style="background:#${SHAPE_DEFS[k].color.toString(16).padStart(6,"0")}"></i><span>${label} · ${SHAPE_DEFS[k].name}</span>`;
-  d.onclick = () => selectShape(k);
-  legendEl.appendChild(d);
-}
+const video=$('video'), glCanvas=$('gl'), handCanvas=$('hands'), hctx=handCanvas.getContext('2d');
 
 /* =====================================================================
    THREE.JS: fon (video) + 3D sahna + bloom
    ===================================================================== */
 const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
 let quality = 'auto', effectiveLow = false, mode = 'home', running = false, rafId = 0, operation = 0, cameraStream = null;
-let lastDetect = 0, adaptiveTime = 0, manualKey = '2', userMoved = false;
+let lastDetect = 0, adaptiveTime = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 try { const saved = localStorage.getItem('fv.quality'); if (['auto', 'low', 'high'].includes(saved)) quality = saved; } catch {}
 $('quality').value = quality;
@@ -58,10 +55,10 @@ const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const videoTex = new THREE.VideoTexture(video);
 videoTex.colorSpace = THREE.SRGBColorSpace;
 const bgMat = new THREE.ShaderMaterial({
-  uniforms: { tex: { value: videoTex }, showVideo: { value: 0 }, screen: { value: new THREE.Vector2(1, 1) }, vsize: { value: new THREE.Vector2(16, 9) } },
+  uniforms: { tex: { value: videoTex }, showVideo: { value: 0 }, dark: {value:0}, screen: { value: new THREE.Vector2(1, 1) }, vsize: { value: new THREE.Vector2(16, 9) } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
   fragmentShader: `
-    uniform sampler2D tex; uniform float showVideo; uniform vec2 screen; uniform vec2 vsize; varying vec2 vUv;
+    uniform sampler2D tex; uniform float showVideo; uniform float dark; uniform vec2 screen; uniform vec2 vsize; varying vec2 vUv;
     void main(){
       vec2 uv = vec2(1.0 - vUv.x, vUv.y);                       // oyna
       float s = max(screen.x / vsize.x, screen.y / vsize.y);    // object-fit: cover
@@ -70,7 +67,7 @@ const bgMat = new THREE.ShaderMaterial({
       float g = dot(c, vec3(0.299, 0.587, 0.114));
       g = pow(g, 1.15) * 0.42;                                    // bloom chegarasidan past
       float vig = 1.0 - smoothstep(0.35, 1.15, length(vUv - 0.5) * 1.6);
-      vec3 backdrop = mix(vec3(0.018, 0.012, 0.025), vec3(0.06, 0.02, 0.055), vig);
+      vec3 backdrop = mix(mix(vec3(0.012, 0.012, 0.025), vec3(0.032, 0.022, 0.06), vig),vec3(0.0),dark);
       gl_FragColor = vec4(mix(backdrop, vec3(g * vig) * vec3(0.95, 0.97, 1.05), showVideo), 1.0);
     }`,
   depthWrite: false, depthTest: false,
@@ -80,6 +77,9 @@ bgScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMat));
 // Asosiy sahna: perspektiv kamera, z=0 tekisligida 1 birlik = 1 piksel
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
+const starPositions=[];for(let i=0;i<550;i++){const a=i*2.399963;starPositions.push(Math.cos(a)*Math.sqrt(i/550)*2200,Math.sin(a)*Math.sqrt(i/550)*1400,-250-(i%17)*40);}
+const starGeometry=new THREE.BufferGeometry();starGeometry.setAttribute('position',new THREE.Float32BufferAttribute(starPositions,3));
+const stars=new THREE.Points(starGeometry,new THREE.PointsMaterial({color:0xbab2e8,size:1.4,sizeAttenuation:false,transparent:true,opacity:.35,depthWrite:false}));scene.add(stars);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(bgScene, bgCam));
@@ -92,7 +92,7 @@ composer.addPass(new OutputPass());
 const lineMaterials = [];
 function resize() {
   const w = innerWidth, h = innerHeight;
-  renderer.setSize(w, h, false); composer.setSize(w, h); bloom.setSize(w, h);
+  renderer.setSize(w, h, false); composer.setSize(w, h);
   camera.aspect = w / h;
   camera.position.set(0, 0, (h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   camera.updateProjectionMatrix();
@@ -134,7 +134,7 @@ function buildShape(key) {
   group.visible = false;
   scene.add(group);
   geo.dispose(); edges.dispose();
-  return { key, group, color, presence: 0, spin: 0, mats: group.children.map(c => c.material) };
+  return { key, group, color, presence: 0, spin: 0, mats: group.children.map(c => c.material), baseColors:group.children.map(c=>c.material.color.clone()) };
 }
 const shapes = Object.fromEntries(Object.keys(SHAPE_DEFS).map(k => [k, buildShape(k)]));
 resize();
@@ -240,7 +240,6 @@ function drawHands(hands, accent) {
 let landmarker = null, lastVideoTime = -1, hands = [];
 const clock = new THREE.Clock();
 let fpsAcc = 0, fpsN = 0, prevGesture = undefined;
-const easeOutBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
 
 function frame() {
   if (!running) return;
@@ -271,51 +270,79 @@ function frame() {
     targetFromHands(hands, gesture);
     } catch (error) { console.error('Tracking stopped:', error); showHome('runtime', true); return; }
   }
+  if (!paused && !reducedMotion) animationTime += dt*settings.speed;
+  burstAmount=Math.max(0,burstAmount-dt*1.1);
   if (mode === 'demo') {
-    gesture = manualKey;
-    pose.ts = Math.min(innerWidth * 0.23, innerHeight * 0.24, 180);
-    if (!userMoved) { pose.tx = innerWidth / 2; pose.ty = innerHeight * 0.44; }
+    pose.ts=Math.min(innerWidth*.21,innerHeight*.255,240);
+    pose.tx=innerWidth/2;pose.ty=innerHeight*(innerWidth<720?.44:.48);pose.troll=0;
   }
-
-  // HUD
+  if (mode==='camera' && settings.controlMode==='gesture' && gesture) {
+    const id=sceneForGesture(settings.gestureCollection,gesture);if(id&&id!==selected)chooseScene(id,false);
+  }
   if (gesture !== prevGesture) {
-    prevGesture = gesture;
-    const def = gesture ? SHAPE_DEFS[gesture] : null, hex = def ? "#" + def.color.toString(16).padStart(6, "0") : "#666";
-    $("num").textContent = !gesture ? "–" : gesture === "two" ? "2×" : gesture === "fist" ? "✊" : gesture;
-    $("num").style.color = hex;
-    $("shapeName").textContent = shapeName(gesture);
-    for (const el of legendEl.children) {
-      el.classList.toggle("active", el.dataset.key === gesture);
-      el.setAttribute('aria-pressed', String(el.dataset.key === gesture));
-    }
-    if (gesture && shapes[gesture]) shapes[gesture].spin = reducedMotion ? 0 : 6; // paydo bo'lishda aylanish impulsi
+    prevGesture=gesture;
+    $('num').textContent=!gesture?'–':gesture==='two'?'2×':gesture==='fist'?'0':gesture;
+    $('shapeName').textContent=gesture==='two'?tr('twoHands'):tr('gestureCount');
   }
-  $("dot").classList.toggle("on", hands.length > 0);
-  const accent = gesture ? "#" + SHAPE_DEFS[gesture].color.toString(16).padStart(6, "0") : "#ffffff";
-  drawHands(hands, accent);
+  $('dot').classList.toggle('on',mode==='demo'||hands.length>0);
+  drawHands(settings.skeleton?hands:[],BY_ID[selected].color);
+  bgMat.uniforms.showVideo.value=mode==='camera'&&settings.backdrop==='camera'?1:0;
+  bgMat.uniforms.dark.value=settings.backdrop==='dark'?1:0;
+  stars.visible=settings.backdrop==='space';
+  bloom.strength=settings.glow*(1.05+burstAmount*.65);
+  stars.rotation.z=animationTime*.004;
 
   // Prujina bilan silliq harakat
   const k = 1 - Math.exp(-dt * 14), ks = 1 - Math.exp(-dt * 9);
   pose.x += (pose.tx - pose.x) * k; pose.y += (pose.ty - pose.y) * k;
   pose.s += (pose.ts - pose.s) * ks; pose.roll += (pose.troll - pose.roll) * ks;
 
+  const objectScale=pose.s*settings.size*(1+burstAmount*.13);
   for (const sh of Object.values(shapes)) {
-    const target = sh.key === gesture ? 1 : 0;
-    sh.presence += (target - sh.presence) * (1 - Math.exp(-dt * (target ? 7 : 12)));
-    if (sh.presence < 0.01 && !target) { sh.group.visible = false; sh.presence = 0; continue; }
-    sh.group.visible = true;
-    sh.spin *= Math.exp(-dt * 3);
-    const g = sh.group;
-    g.position.set(pose.x - innerWidth / 2, innerHeight / 2 - pose.y, 0);
-    g.scale.setScalar(Math.max(0.001, pose.s * easeOutBack(Math.min(1, sh.presence))));
-    g.rotation.x = 0.45 + (reducedMotion ? 0 : Math.sin(t * 0.6) * 0.2);
-    g.rotation.y += reducedMotion ? 0 : dt * (0.8 + sh.spin);
-    g.rotation.z = pose.roll;
-    const pulse = 0.85 + 0.15 * Math.sin(t * 3.2);
-    sh.mats.forEach((m, i) => { m.opacity = sh.presence * (i === 0 ? pulse : 1); });
+    const target=sh.key===selected?1:0;
+    sh.presence+=(target-sh.presence)*(1-Math.exp(-dt*(target?7:12)));
+    sh.group.visible=sh.presence>.01;
+    if(!sh.group.visible)continue;
+    sh.group.position.set(pose.x-innerWidth/2,innerHeight/2-pose.y,0);
+    sh.group.scale.setScalar(Math.max(.001,objectScale*sh.presence));
+    sh.group.rotation.set(.45+rotation.x,animationTime*.35+rotation.y,pose.roll);
+    const tint=new THREE.Color(settings.palette==='aurora'?0x83ffce:settings.palette==='sunset'?0xffa478:settings.palette==='ice'?0x9bdaff:0xffffff);
+    sh.mats.forEach((m,i)=>{m.opacity=sh.presence;m.color.copy(sh.baseColors[i]).multiply(tint);});
   }
-
+  if(!SHAPE_DEFS[selected])ensureEffect(selected);
+  for(const [id,entry] of effects){
+    const target=id===selected?1:0;entry.presence+=(target-entry.presence)*(1-Math.exp(-dt*8));entry.holder.visible=entry.presence>.01;
+    if(!entry.holder.visible)continue;
+    entry.holder.position.set(pose.x-innerWidth/2,innerHeight/2-pose.y,0);
+    entry.holder.scale.setScalar(Math.max(.001,objectScale*entry.presence));
+    entry.holder.rotation.set(rotation.x,rotation.y,pose.roll);
+    entry.effect.update(animationTime,1+burstAmount);
+    entry.effect.setAppearance(entry.presence,settings.palette);
+  }
+  // Retain only a few recently selected effects. Dispose GPU buffers on eviction.
+  if(effects.size>4){for(const [id,e] of effects){if(id!==selected&&e.presence<.01){scene.remove(e.holder);e.effect.dispose();effects.delete(id);if(effects.size<=4)break;}}}
   composer.render();
+  capture?.frame();
+}
+function ensureEffect(id){
+  if(effects.has(id))return effects.get(id);
+  const effect=createEffect(id),holder=new THREE.Group();holder.add(effect.group);scene.add(holder);effect.setQuality(effectiveLow);
+  const entry={effect,holder,presence:0};effects.set(id,entry);return entry;
+}
+function chooseScene(id,manual=true){
+  if(!BY_ID[id])return;
+  if(!SHAPE_DEFS[id])ensureEffect(id);
+  selected=id;
+  if(manual){settings.controlMode='selected';$('controlMode').value='selected';}
+  studio?.updateCurrent(id);
+  refreshLabels();
+}
+function togglePause(){paused=!paused;$('pauseMotion').textContent=tr(paused?'resumeMotion':'pauseMotion');$('pauseMotion').dataset.i18n=paused?'resumeMotion':'pauseMotion';$('pauseMotion').setAttribute('aria-pressed',String(paused));}
+function toggleFocus(){focusMode=!focusMode;document.body.classList.toggle('focus-mode',focusMode);$('exitFocus').hidden=!focusMode;}
+function changeSetting(key,value){
+  if(key==='reset'){rotation.x=0;rotation.y=0;return;}
+  settings[key]=value;
+  if(key==='controlMode'||key==='gestureCollection')refreshLabels();
 }
 
 function resetTracking() {
@@ -332,7 +359,10 @@ function stopCamera() {
 }
 function showHome(message = 'ready', error = false) {
   operation++;
+  capture?.stop();
   running = false; cancelAnimationFrame(rafId); stopCamera(); mode = 'home';
+  $('experience').hidden=true;document.body.classList.remove('camera-mode');
+  if(focusMode)toggleFocus();
   $('start').hidden = false;
   $('toolbar').hidden = true; $('legend').hidden = true; $('modeHint').hidden = true;
   $('num').textContent = '–'; $('shapeName').textContent = tr('waiting'); $('dot').classList.remove('on');
@@ -343,10 +373,15 @@ function applyQuality() {
   if (quality !== 'auto') effectiveLow = quality === 'low';
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, effectiveLow ? 1 : quality === 'high' ? 2 : 1.5));
   bloom.enabled = !effectiveLow;
+  composer.setPixelRatio(renderer.getPixelRatio());
+  for(const e of effects.values())e.effect.setQuality(effectiveLow);
+  starGeometry.setDrawRange(0,effectiveLow?220:550);
   resize();
 }
 function refreshLabels() {
-  $('shapeName').textContent = shapeName(gesture);
+  $('counter').hidden=mode!=='camera';
+  $('legend').hidden=mode==='home'||settings.controlMode!=='gesture';
+  $('shapeName').textContent = tr(gesture==='two'?'twoHands':'gestureCount');
   $('cameraControl').dataset.i18n = mode === 'camera' ? 'stop' : 'camera';
   $('cameraControl').textContent = tr(mode === 'camera' ? 'stop' : 'camera');
   $('modeHint').textContent = tr(mode === 'demo' ? 'hint' : 'tracking');
@@ -355,20 +390,19 @@ function refreshLabels() {
 }
 function activate(nextMode) {
   mode = nextMode;
-  $('start').hidden = true; $('toolbar').hidden = false; $('legend').hidden = false; $('modeHint').hidden = false;
-  for (const el of legendEl.children) el.disabled = mode !== 'demo';
+  $('start').hidden=true;$('experience').hidden=false;$('toolbar').hidden=false;$('modeHint').hidden=false;
+  document.body.classList.toggle('camera-mode',mode==='camera');
   refreshLabels(); applyQuality();
   adaptiveTime = 0;
   if (!running) { running = true; clock.start(); fpsAcc = 0; fpsN = 0; frame(); }
 }
-function startDemo() {
-  operation++; stopCamera(); userMoved = false;
-  pose.tx = innerWidth / 2; pose.ty = innerHeight * 0.44; pose.troll = 0;
+function startDemo(id) {
+  if(id&&BY_ID[id])chooseScene(id);
+  operation++; stopCamera();
+  if(settings.backdrop==='camera'){settings.backdrop='space';$('backdrop').value='space';}
+  pose.tx=innerWidth/2;pose.ty=innerHeight*.44;pose.troll=0;
+  chooseScene(selected,false);
   activate('demo');
-}
-function selectShape(key) {
-  if (mode !== 'demo' || !SHAPE_DEFS[key]) return;
-  manualKey = key;
 }
 async function createLandmarker(files, HandLandmarker, delegate) {
   return HandLandmarker.createFromOptions(files, {
@@ -389,7 +423,7 @@ async function startCamera() {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 }, facingMode: 'user' }, audio: false,
     });
-    if (current !== operation || document.hidden) { stream.getTracks().forEach(track => track.stop()); return; }
+    if (current !== operation || document.hidden) { stream.getTracks().forEach(track => track.stop()); if(current===operation)showHome('paused'); return; }
     cameraStream = stream;
     stream.getVideoTracks().forEach(track => { track.onended = () => showHome('cameraEnded', true); });
     video.srcObject = stream;
@@ -408,7 +442,8 @@ async function startCamera() {
     }
     if (current !== operation || document.hidden) { created.close(); return; }
     landmarker = created;
-    bgMat.uniforms.showVideo.value = 1;
+    settings.backdrop='camera';$('backdrop').value='camera';
+    chooseScene(selected,false);
     resetTracking();
     activate('camera');
   } catch (error) {
@@ -420,7 +455,6 @@ async function startCamera() {
     showHome(key, true);
   }
 }
-$('cameraControl').onclick = () => showHome(mode === 'camera' ? 'stopped' : 'ready');
 $('home').onclick = () => showHome('stopped');
 $('quality').onchange = event => {
   quality = event.target.value;
@@ -438,47 +472,36 @@ $('fullscreen').onclick = async () => {
 };
 document.addEventListener('fullscreenchange', refreshLabels);
 document.addEventListener('languagechange', refreshLabels);
-$('snapshot').onclick = () => {
-  try {
-    composer.render();
-    const capture = document.createElement('canvas');
-    capture.width = glCanvas.width; capture.height = glCanvas.height;
-    const ctx = capture.getContext('2d');
-    ctx.drawImage(glCanvas, 0, 0); ctx.drawImage(handCanvas, 0, 0, capture.width, capture.height);
-    const scale = capture.width / innerWidth;
-    ctx.font = `${16 * scale}px system-ui`; ctx.fillStyle = '#e8d7e4';
-    ctx.fillText('FeraVisual · by fera', 24 * scale, capture.height - 24 * scale);
-    capture.toBlob(blob => {
-      if (!blob) { toast('snapshotError'); return; }
-      const url = URL.createObjectURL(blob), a = document.createElement('a');
-      a.href = url; a.download = 'FeraVisual-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000); toast('captured');
-    }, 'image/png');
-  } catch { toast('snapshotError'); }
-};
-glCanvas.addEventListener('pointerdown', event => {
-  if (mode !== 'demo') return;
-  glCanvas.setPointerCapture(event.pointerId); userMoved = true;
-  pose.tx = event.clientX; pose.ty = event.clientY;
+studio=initializeStudio({selected,palette:settings.palette,onScene:chooseScene,onSettings:changeSetting,onBurst:()=>{burstAmount=1.8;},onPause:togglePause,onRecord:()=>capture.toggle(),onFocus:toggleFocus});
+capture=createCapture({canvas:glCanvas,hands:handCanvas,render:()=>composer.render()});
+$('exitFocus').onclick=toggleFocus;
+function pointerDistance(){const p=[...pointerMap.values()];return p.length>1?Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y):0;}
+function setSize(value){settings.size=Math.max(.4,Math.min(1.8,value));$('size').value=settings.size;$('sizeValue').textContent=settings.size.toFixed(1)+'×';}
+glCanvas.addEventListener('pointerdown',event=>{if(mode!=='demo')return;glCanvas.setPointerCapture(event.pointerId);pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});});
+glCanvas.addEventListener('pointermove',event=>{
+  if(!pointerMap.has(event.pointerId)||mode!=='demo')return;
+  const old=pointerMap.get(event.pointerId),distance=pointerDistance();
+  pointerMap.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if(pointerMap.size===1){rotation.y+=(event.clientX-old.x)*.008;rotation.x=Math.max(-1.5,Math.min(1.5,rotation.x+(event.clientY-old.y)*.008));}
+  else if(distance>0)setSize(settings.size*pointerDistance()/distance);
 });
-glCanvas.addEventListener('pointermove', event => {
-  if (mode !== 'demo' || !glCanvas.hasPointerCapture(event.pointerId)) return;
-  pose.tx = event.clientX; pose.ty = event.clientY;
-});
-glCanvas.addEventListener('pointerup', event => {
-  if (glCanvas.hasPointerCapture(event.pointerId)) glCanvas.releasePointerCapture(event.pointerId);
-});
-addEventListener('keydown', event => {
-  if (event.target.matches('button,select,input,textarea') || $('helpDialog').open) return;
-  if (mode === 'demo' && /^[1-7]$/.test(event.key)) selectShape(shapeKeys[Number(event.key) - 1]);
-  if (event.key === 'Escape' && mode !== 'home') showHome('stopped');
+for(const eventName of ['pointerup','pointercancel','lostpointercapture'])glCanvas.addEventListener(eventName,event=>{pointerMap.delete(event.pointerId);});
+glCanvas.addEventListener('wheel',event=>{if(mode!=='demo')return;event.preventDefault();setSize(settings.size-event.deltaY*.001);},{passive:false});
+addEventListener('keydown',event=>{
+  if(event.target.matches('button,select,input,textarea')||document.querySelector('dialog[open]')||mode==='home')return;
+  if(event.key===' '){event.preventDefault();togglePause();}
+  if(event.key.toLowerCase()==='e')burstAmount=1.8;
+  if(event.key.toLowerCase()==='h')toggleFocus();
+  if(event.key==='Escape'&&focusMode)toggleFocus();
+  if(/^[1-7]$/.test(event.key))chooseScene(sceneForGesture(settings.gestureCollection,shapeKeys[Number(event.key)-1]));
 });
 addEventListener('pagehide', () => showHome('paused'));
 document.addEventListener('visibilitychange', () => {
+  if(document.hidden){capture?.stop();pointerMap.clear();}
   if (document.hidden && (cameraStream || mode === 'camera')) showHome('paused');
+  if(!document.hidden)clock.getDelta();
 });
 glCanvas.addEventListener('webglcontextlost', event => { event.preventDefault(); showHome('webgl', true); });
 applyLanguage();
-return { startCamera, startDemo, cancel: () => showHome() };
+return { startCamera, startDemo, chooseScene, isCameraActive:()=>mode==='camera', cancel: () => showHome() };
 }
